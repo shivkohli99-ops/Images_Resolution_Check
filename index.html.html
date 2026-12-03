@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Shiv Image resolution checker</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+:root{--bg:#f3f5f7;--surface:#fff;--text:#1b2430;--muted:#5d6b7a;--line:#d5dce3;--ok:#1e7a4d;--okbg:#e2f3ea;--bad:#b3261e;--badbg:#fbe5e3;--accent:#2457c5;--onaccent:#fff;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12171d;--surface:#1b222b;--text:#e8edf2;--muted:#9aa8b6;--line:#2f3a46;--ok:#6fd0a0;--okbg:#18362a;--bad:#ff8f87;--badbg:#431c19;--accent:#7ea6ff;--onaccent:#0b1220}}
+:root[data-theme="dark"]{--bg:#12171d;--surface:#1b222b;--text:#e8edf2;--muted:#9aa8b6;--line:#2f3a46;--ok:#6fd0a0;--okbg:#18362a;--bad:#ff8f87;--badbg:#431c19;--accent:#7ea6ff;--onaccent:#0b1220}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:960px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:1.6rem;margin:0 0 4px}
+p.sub{color:var(--muted);margin:0 0 20px}
+.drop{border:2px dashed var(--line);background:var(--surface);border-radius:10px;padding:28px 16px;text-align:center;cursor:pointer}
+.drop.over,.drop:focus-visible{border-color:var(--accent);outline:none}
+.drop strong{color:var(--accent)}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0}
+.bar label{display:flex;align-items:center;gap:6px;color:var(--muted)}
+.bar input[type=number]{width:76px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);font:inherit}
+button{font:inherit;padding:7px 14px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--text);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--onaccent);font-weight:600}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent)}
+.sum{font-weight:600;margin:0 0 10px}
+.sum .bad{color:var(--bad)}
+.msg{color:var(--muted);font-size:.9rem;min-height:1.4em;margin:0 0 10px}
+.list{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.row{display:grid;grid-template-columns:1fr auto;grid-template-areas:"img img" "info info" "tag tag" "pos mv";gap:6px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px;border-top-width:5px}
+.row.ok{border-top-color:var(--ok)}.row.bad{border-top-color:var(--bad)}
+.pos{grid-area:pos;width:56px;padding:6px;text-align:center;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);font:inherit;font-weight:600}
+.row img{grid-area:img;width:100%;height:110px;object-fit:cover;border-radius:4px;background:var(--line)}
+.row>div:not(.mv){grid-area:info;min-width:0}
+.row>.tag{grid-area:tag;text-align:center}
+.name{font-weight:600;font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dim{color:var(--muted);font-size:.78rem}
+.tag{padding:3px 10px;border-radius:999px;font-weight:600;font-size:.85rem;white-space:nowrap}
+.ok .tag{background:var(--okbg);color:var(--ok)}.bad .tag{background:var(--badbg);color:var(--bad)}
+.mv{grid-area:mv;display:flex;flex-direction:row;gap:2px}
+.mv button{padding:0 8px;line-height:1.2}
+.empty{color:var(--muted);text-align:center;padding:24px}
+
+</style>
+</head>
+<body>
+<main>
+<h1>Shiv Image resolution checker</h1>
+<p class="sub">Add up to 50 images, fix small ones, set their order, then download them as a numbered ZIP. Files stay in your browser.</p>
+<div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose images">
+<strong>Choose images</strong> or drop them here
+<input type="file" id="file" accept="image/*" multiple hidden>
+</div>
+<div class="bar">
+<label>Minimum width <input type="number" id="minw" value="380" min="1"> px</label>
+<label>Minimum height <input type="number" id="minh" value="380" min="1"> px</label>
+</div>
+<p class="sum" id="sum"></p>
+<div class="bar">
+<button class="primary" id="fix">Fix resolution</button>
+<button class="primary" id="zip">Download ZIP</button>
+<button id="sort">Sort by name</button>
+<button id="clear">Clear all</button>
+</div>
+<p class="msg" id="msg" role="status"></p>
+<div class="list" id="list"></div>
+</main>
+<script>
+var items=[],MAX=50,downloads={save:function(o){var u=URL.createObjectURL(o.data),a=document.createElement('a');a.href=u;a.download=o.filename;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},4000);return Promise.resolve()}};
+var $=function(i){return document.getElementById(i)};
+var drop=$('drop'),file=$('file');
+function msg(t){$('msg').textContent=t||''}
+drop.onclick=function(){file.click()};
+drop.onkeydown=function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();file.click()}};
+drop.ondragover=function(e){e.preventDefault();drop.classList.add('over')};
+drop.ondragleave=function(){drop.classList.remove('over')};
+drop.ondrop=function(e){e.preventDefault();drop.classList.remove('over');add(e.dataTransfer.files)};
+file.onchange=function(){add(file.files);file.value=''};
+$('minw').oninput=$('minh').oninput=render;
+$('clear').onclick=function(){items.forEach(function(i){URL.revokeObjectURL(i.url)});items=[];msg();render()};
+$('sort').onclick=function(){items.sort(function(a,b){return a.name.localeCompare(b.name,undefined,{numeric:true})});render()};
+function add(files){
+  var skipped=0;
+  Array.prototype.forEach.call(files,function(f){
+    if(!f.type||f.type.indexOf('image/')!==0)return;
+    if(items.length>=MAX){skipped++;return}
+    var it={name:f.name,blob:f,url:URL.createObjectURL(f),w:0,h:0,err:false,fixed:false};
+    probe(it);items.push(it);
+  });
+  msg(skipped?skipped+' image(s) not added: the limit is '+MAX+'.':'');
+  render();
+}
+function probe(it){
+  var img=new Image();
+  img.onload=function(){it.w=img.naturalWidth;it.h=img.naturalHeight;render()};
+  img.onerror=function(){it.err=true;render()};
+  img.src=it.url;
+}
+function isSmall(it,mw,mh){return !it.err&&it.w>0&&(it.w<mw||it.h<mh)}
+function limits(){return[+$('minw').value||0,+$('minh').value||0]}
+$('fix').onclick=function(){
+  var L=limits(),mw=L[0],mh=L[1],todo=items.filter(function(i){return isSmall(i,mw,mh)});
+  if(!todo.length)return;
+  $('fix').disabled=true;msg('Fixing '+todo.length+' image(s)…');
+  var n=0;
+  Promise.all(todo.map(function(it){return upscale(it,mw,mh).then(function(){n++}).catch(function(){})})).then(function(){
+    msg('Resized '+n+' image(s) to meet '+mw+' × '+mh+'. Enlarging adds pixels, not new detail.');render();
+  });
+};
+function upscale(it,mw,mh){
+  return new Promise(function(res,rej){
+    var img=new Image();
+    img.onload=function(){
+      var s=Math.max(mw/img.naturalWidth,mh/img.naturalHeight);
+      var w=Math.ceil(img.naturalWidth*s),h=Math.ceil(img.naturalHeight*s);
+      var c=document.createElement('canvas');c.width=w;c.height=h;
+      var x=c.getContext('2d');x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high';
+      var jpg=it.blob.type==='image/jpeg';
+      if(jpg){x.fillStyle='#fff';x.fillRect(0,0,w,h)}
+      x.drawImage(img,0,0,w,h);
+      c.toBlob(function(b){
+        if(!b)return rej();
+        URL.revokeObjectURL(it.url);
+        it.blob=b;it.url=URL.createObjectURL(b);it.w=w;it.h=h;it.fixed=true;res();
+      },jpg?'image/jpeg':'image/png',0.95);
+    };
+    img.onerror=rej;img.src=it.url;
+  });
+}
+function ext(it){
+  var t=it.blob.type;
+  return t==='image/jpeg'?'jpg':t==='image/png'?'png':t==='image/webp'?'webp':t==='image/gif'?'gif':null;
+}
+$('zip').onclick=function(){
+  if(!items.length||!downloads)return;
+  if(typeof JSZip==='undefined'){msg('The ZIP library did not load. Reload the page and try again.');return}
+  var z=new JSZip(),pad=String(items.length).length,skipped=0;
+  items.forEach(function(it,i){
+    var e=ext(it);if(!e){skipped++;return}
+    z.file(String(i+1).padStart(Math.max(2,pad),'0')+'.'+e,it.blob);
+  });
+  msg('Building ZIP…');
+  z.generateAsync({type:'blob'}).then(function(b){
+    return downloads.save({filename:'images-numbered.zip',data:b});
+  }).then(function(){
+    msg('ZIP ready.'+(skipped?' '+skipped+' unsupported file(s) left out.':''));
+  }).catch(function(e){
+    msg(e&&e.code==='declined'?'Download cancelled.':'Could not save the ZIP'+(e&&e.message?': '+e.message:'.'));
+  });
+};
+function move(from,to){
+  to=Math.max(0,Math.min(items.length-1,to));
+  if(from===to)return;
+  items.splice(to,0,items.splice(from,1)[0]);render();
+}
+function render(){
+  var L=limits(),mw=L[0],mh=L[1],small=0,list=$('list');
+  list.innerHTML='';
+  if(!items.length){
+    list.innerHTML='<div class="empty">No images yet. Choose some to check them.</div>';
+    $('sum').textContent='';$('fix').disabled=true;$('zip').disabled=true;$('sort').disabled=true;$('clear').disabled=true;return;
+  }
+  items.forEach(function(it,i){
+    var bad=it.err||isSmall(it,mw,mh);
+    if(isSmall(it,mw,mh))small++;
+    var row=document.createElement('div');row.className='row '+(bad?'bad':'ok');
+    var pos=document.createElement('input');pos.className='pos';pos.type='number';pos.min=1;pos.max=items.length;pos.value=i+1;
+    pos.setAttribute('aria-label','Position of '+it.name);
+    pos.onchange=function(){var v=parseInt(pos.value,10);if(v>=1)move(i,v-1);else render()};
+    var img=document.createElement('img');img.src=it.url;img.alt='';
+    var info=document.createElement('div');
+    var n=document.createElement('div');n.className='name';n.textContent=it.name;n.title=it.name;
+    var d=document.createElement('div');d.className='dim';
+    d.textContent=it.err?'Could not read this image':(it.w?it.w+' × '+it.h+' px · '+(it.blob.size/1024).toFixed(0)+' KB'+(it.fixed?' · resized':''):'Reading…');
+    info.appendChild(n);info.appendChild(d);
+    var t=document.createElement('span');t.className='tag';
+    t.textContent=it.err?'Unreadable':(bad?'Too small':(it.w?(it.fixed?'Fixed':'OK'):'…'));
+    var mv=document.createElement('div');mv.className='mv';
+    var up=document.createElement('button');up.textContent='▲';up.setAttribute('aria-label','Move up');up.disabled=i===0;up.onclick=function(){move(i,i-1)};
+    var dn=document.createElement('button');dn.textContent='▼';dn.setAttribute('aria-label','Move down');dn.disabled=i===items.length-1;dn.onclick=function(){move(i,i+1)};
+    mv.appendChild(up);mv.appendChild(dn);
+    row.appendChild(pos);row.appendChild(img);row.appendChild(info);row.appendChild(t);row.appendChild(mv);list.appendChild(row);
+  });
+  var s=$('sum');
+  s.innerHTML=(small?'<span class="bad">'+small+' too small</span> of '+items.length:'All '+items.length+' meet the minimum')+' · '+items.length+'/'+MAX+' added';
+  $('fix').disabled=!small;$('zip').disabled=!downloads;$('sort').disabled=false;$('clear').disabled=false;
+  $('zip').title=downloads?'':'Downloads are not available in this view';
+}
+render();
+</script>
+</body>
+</html>
